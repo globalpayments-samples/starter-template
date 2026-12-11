@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/globalpayments/go-sdk/api"
 	"github.com/globalpayments/go-sdk/api/entities/base"
 	"github.com/globalpayments/go-sdk/api/entities/transactions"
+	"github.com/globalpayments/go-sdk/api/gateways"
 	"github.com/globalpayments/go-sdk/api/paymentmethods"
 	"github.com/globalpayments/go-sdk/api/serviceconfigs"
 	"github.com/globalpayments/go-sdk/api/utils/stringutils"
@@ -140,6 +142,22 @@ func handlePayment(w http.ResponseWriter, r *http.Request) {
 
 	ctx := context.Background()
 	response, err := api.ExecuteGateway[transactions.Transaction](ctx, transaction)
+	var gatewayErr *gateways.GatewayResponseError
+	if errors.As(err, &gatewayErr) {
+		// The gateway rejected the request (bad or used token and so on)
+		w.Header().Set("Content-Type", "application/json")
+		errorResponse := Response{
+			Success: false,
+			Message: "Payment processing failed",
+			Error: &ErrorInfo{
+				Code:    "API_ERROR",
+				Details: gatewayErr.Error(),
+			},
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(errorResponse)
+		return
+	}
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		errorResponse := Response{
@@ -183,10 +201,9 @@ func handlePayment(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	// Initialize environment configuration
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatal("Error loading .env file")
+	// Load .env when there is one; in Docker the variables come from the environment
+	if err := godotenv.Load(); err != nil {
+		log.Println("No .env file found, using environment variables")
 	}
 
 	// Configure Global Payments SDK with credentials and settings
@@ -196,7 +213,7 @@ func main() {
 	config.VersionNumber = "0000"
 	config.ServiceUrl = "https://cert.api2.heartlandportico.com"
 
-	err = api.ConfigureService(config, "default")
+	err := api.ConfigureService(config, "default")
 	if err != nil {
 		log.Fatal("Error configuring Global Payments service:", err)
 	}
